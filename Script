@@ -1,0 +1,59 @@
+var SPREADSHEET_ID = "ВСТАВЬТЕ_СЮДА_ID_ВАШЕЙ_ТАБЛИЦЫ"; // <-- ВАЖНО!
+
+function doPost(e) {
+  try {
+    // 1. Получаем данные от Тильды
+    var params = e.parameter;
+    var email = params['email'];
+    
+    // Tilda присылает данные о покупках в поле payment (JSON)
+    if (!params['payment']) return; 
+    var paymentData = JSON.parse(params['payment']);
+    var productsInCart = paymentData.products || [];
+
+    // 2. Читаем вашу базу товаров из Таблицы
+    var sheet = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName("Products");
+    var dbData = sheet.getDataRange().getValues();
+    
+    // Превращаем базу в удобный формат: { "ART-01": "ID_ФАЙЛА" }
+    var db = {};
+    for (var i = 0; i < dbData.length; i++) {
+      var sku = dbData[i][2]; // Колонка C (Артикул)
+      var fileId = dbData[i][1]; // Колонка B (ID файла)
+      var name = dbData[i][0]; // Колонка A (Название)
+      if(sku) db[sku.toString().trim()] = {id: fileId, name: name};
+    }
+
+    // 3. Собираем ссылки для отправки
+    var filesToSend = [];
+    
+    for (var k = 0; k < productsInCart.length; k++) {
+      // Tilda может называть артикул 'sku' или 'article'
+      var tildaSku = productsInCart[k].sku || productsInCart[k].article;
+      
+      if (tildaSku && db[tildaSku]) {
+        filesToSend.push(db[tildaSku]);
+      }
+    }
+
+    // 4. Если нашли товары — отправляем письмо
+    if (filesToSend.length > 0) {
+      var subject = "Ваш заказ: Ссылки на скачивание";
+      var body = "Спасибо за покупку!\n\nВаши ссылки:\n";
+      
+      filesToSend.forEach(function(item){
+        // Прямая ссылка на скачивание
+        body += item.name + ": https://drive.google.com/uc?export=download&id=" + item.id + "\n\n";
+      });
+      
+      GmailApp.sendEmail(email, subject, body);
+    }
+    
+    return ContentService.createTextOutput("OK");
+    
+  } catch (err) {
+    // Если ошибка, шлем админу (вам) на почту, чтобы знать
+    GmailApp.sendEmail(Session.getActiveUser().getEmail(), "Ошибка в скрипте Tilda", err.message);
+    return ContentService.createTextOutput("Error");
+  }
+}
